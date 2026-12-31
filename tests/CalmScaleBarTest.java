@@ -237,6 +237,8 @@ public class CalmScaleBarTest {
         // Two slices times two frames give four positions. C1 Z2 T2 is index 7.
         check(choice.bars[0].positionsRead == 4 && gray.getCurrentSlice() == 7 && gray.getChannel() == 1,
                 "grayscale C, Z and T");
+        // In Grayscale mode the second channel is white, not green, so neither colour can be read on both.
+        expect(CalmCorner.pick(new CompositeImage(pair, CompositeImage.GRAYSCALE)), "Lower Right", "White", 1);
         // Black and green in separate views give black 1 and white 1.05/0.7652 at worst.
         expect(CalmCorner.pick(new CompositeImage(pair, CompositeImage.COLOR)), "Lower Right", "White", 1.05 / 0.7652);
     }
