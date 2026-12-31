@@ -51,7 +51,12 @@ jobs:
           $fiji update plugins/Calm_Scale_Bar.jar
           cmp visitor/Fiji/plugins/Calm_Scale_Bar.jar build/Calm_Scale_Bar.jar
       - name: Publish
+        # Started by hand, this workflow only tries everything above.
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh release upload "$GITHUB_REF_NAME" build/Calm_Scale_Bar.jar
           cd site
           git config user.name "Imagera"
           git config user.email "232891443+alexadams6ix@users.noreply.github.com"

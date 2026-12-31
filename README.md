@@ -4,12 +4,18 @@ Calm Scale Bar finds a quiet corner of a microscope image.
 It puts a black or white scale bar there, as an overlay on every slice.
 Your pixels stay as they are.
 
+| ImageJ's default corner | The corner Calm Scale Bar picked |
+|---|---|
+| ![Nuclei with a scale bar in the lower right corner, on top of bright nuclei](docs/nuclei-lower-right.jpg) | ![The same nuclei with the scale bar in the empty upper right corner](docs/nuclei-calm.jpg) |
+
+Image: nuclei of U2OS cells, [BBBC039v1](https://bbbc.broadinstitute.org/BBBC039), Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012), CC0.
+
 ## Install
 
 You need Fiji, or ImageJ 1.53t or later with Java 8 or later.
 
 - In Fiji, open **Help > Update... > Manage update sites**.
-  Add **Calm Scale Bar** with the URL `https://alexadams6ix.github.io/calm-scale-bar/`.
+  Add a site named `CalmScaleBar` with the URL `https://alexadams6ix.github.io/calm-scale-bar/`.
   Enable the site, apply changes and restart Fiji.
 - Or put `Calm_Scale_Bar.jar` in the `plugins` folder and restart ImageJ.
 
