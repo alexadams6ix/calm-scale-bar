@@ -42,24 +42,18 @@ jobs:
           javac -encoding UTF-8 -cp "ij.jar${sep}build/Calm_Scale_Bar.jar" -d build/tests tests/CalmScaleBarTest.java
           run=$([ "$RUNNER_OS" = Linux ] && echo 'xvfb-run -a' || true)
           $run java -cp "ij.jar${sep}build/Calm_Scale_Bar.jar${sep}build/tests" CalmScaleBarTest
-      - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest' && matrix.java == 8 && matrix.ij == '1.54p'
-        with:
-          name: jar
-          path: build/Calm_Scale_Bar.jar
-          if-no-files-found: error
 
   fiji:
-    needs: imagej
     name: Fiji, as a macro on real pictures
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/setup-java@v6
         with:
-          name: jar
-          path: build
+          distribution: temurin
+          java-version: 8
+      - run: curl -sSfL -o ij.jar https://repo1.maven.org/maven2/net/imagej/ij/1.54p/ij-1.54p.jar && IJ_JAR=ij.jar ./build.sh
       - name: Get Fiji
         run: |
           curl -sSfL -o fiji.zip https://downloads.imagej.net/fiji/latest/fiji-latest-linux64-jdk.zip
