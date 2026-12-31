@@ -40,7 +40,7 @@ jobs:
         run: |
           fiji="$PWD/publisher/Fiji/fiji-linux-x64 --headless --update"
           $fiji add-update-site "$SITE" "file://$PWD/site/" file:localhost "$PWD/site"
-          $fiji upload --update-site "$SITE" --force plugins/Calm_Scale_Bar.jar
+          $fiji upload --update-site "$SITE" plugins/Calm_Scale_Bar.jar
           rm -f site/*.old site/*.lock
           cp docs/* site/
           find site -name .git -prune -o -type f -print
