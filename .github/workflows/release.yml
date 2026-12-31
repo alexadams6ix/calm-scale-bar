@@ -1,0 +1,56 @@
+# Writes the Fiji update site with Fiji's own updater, tries it in a fresh Fiji and publishes it.
+name: update site
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site
+
+env:
+  SITE: CalmScaleBar
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: The site as it is now
+        run: git fetch --depth 1 origin site && git worktree add site FETCH_HEAD || git worktree add --orphan -b site site
+      - name: Get Fiji
+        run: |
+          curl -sSfL -o fiji.zip https://downloads.imagej.net/fiji/latest/fiji-latest-linux64-jdk.zip
+          mkdir publisher visitor
+          unzip -q fiji.zip -d publisher && unzip -q fiji.zip -d visitor && rm fiji.zip
+      - name: Build with ImageJ's Java 8 library
+        run: |
+          curl -sSfL -o ij.jar https://repo1.maven.org/maven2/net/imagej/ij/1.54p/ij-1.54p.jar
+          IJ_JAR=ij.jar JAVA_HOME= ./build.sh
+          cp build/Calm_Scale_Bar.jar publisher/Fiji/plugins/
+      - name: Write the site
+        run: |
+          fiji="$PWD/publisher/Fiji/fiji-linux-x64 --headless --update"
+          $fiji add-update-site "$SITE" "file://$PWD/site/" file:localhost "$PWD/site"
+          $fiji upload --update-site "$SITE" --force plugins/Calm_Scale_Bar.jar
+          rm -f site/*.old site/*.lock
+          cp docs/* site/
+          find site -name .git -prune -o -type f -print
+      - name: Install it in a fresh Fiji
+        run: |
+          fiji="$PWD/visitor/Fiji/fiji-linux-x64 --headless --update"
+          $fiji add-update-site "$SITE" "file://$PWD/site/"
+          $fiji update plugins/Calm_Scale_Bar.jar
+          cmp visitor/Fiji/plugins/Calm_Scale_Bar.jar build/Calm_Scale_Bar.jar
+      - name: Publish
+        run: |
+          cd site
+          git config user.name "Imagera"
+          git config user.email "232891443+alexadams6ix@users.noreply.github.com"
+          git add -A
+          git commit -m "Update site for ${GITHUB_REF_NAME}"
+          git push origin HEAD:site

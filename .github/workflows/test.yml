@@ -1,0 +1,78 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  imagej:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        java: [8, 21]
+        ij: [1.54f, 1.54p]
+        include:
+          - { os: macos-latest, java: 21, ij: 1.54p }
+          - { os: windows-latest, java: 21, ij: 1.54p }
+    name: ImageJ ${{ matrix.ij }}, Java ${{ matrix.java }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      IJ_JAR: ij.jar
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: ${{ matrix.os == 'macos-latest' && 'zulu' || 'temurin' }}
+          java-version: ${{ matrix.java }}
+      - run: curl -sSfL -o ij.jar https://repo1.maven.org/maven2/net/imagej/ij/${{ matrix.ij }}/ij-${{ matrix.ij }}.jar
+      - run: ./build.sh
+      - name: Tests
+        run: |
+          sep=$([ "$RUNNER_OS" = Windows ] && echo ';' || echo ':')
+          mkdir -p build/tests
+          javac -encoding UTF-8 -cp "ij.jar${sep}build/Calm_Scale_Bar.jar" -d build/tests tests/CalmScaleBarTest.java
+          run=$([ "$RUNNER_OS" = Linux ] && echo 'xvfb-run -a' || true)
+          $run java -cp "ij.jar${sep}build/Calm_Scale_Bar.jar${sep}build/tests" CalmScaleBarTest
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && matrix.java == 8 && matrix.ij == '1.54p'
+        with:
+          name: jar
+          path: build/Calm_Scale_Bar.jar
+          if-no-files-found: error
+
+  fiji:
+    needs: imagej
+    name: Fiji, as a macro on real pictures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: build
+      - name: Get Fiji
+        run: |
+          curl -sSfL -o fiji.zip https://downloads.imagej.net/fiji/latest/fiji-latest-linux64-jdk.zip
+          unzip -q fiji.zip && rm fiji.zip
+          cp build/Calm_Scale_Bar.jar Fiji/plugins/
+      - name: Run it
+        run: |
+          mkdir out
+          xvfb-run -a ./Fiji/fiji-linux-x64 --run .github/scripts/real.ijm "out='$PWD/out/'" 2>&1 | tee out/log.txt
+          grep -c '^OK ' out/log.txt
+          ! grep -q '^FAILED' out/log.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: out
