@@ -2,118 +2,117 @@ package ai.imagera.imagej;
 
 import ij.IJ;
 import ij.ImagePlus;
-import ij.Macro;
 import ij.WindowManager;
 import ij.gui.GenericDialog;
 import ij.gui.Overlay;
+import ij.gui.Roi;
 import ij.gui.TextRoi;
 import ij.plugin.PlugIn;
 import ij.plugin.frame.Recorder;
 
+import java.awt.Color;
+import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class Calm_Scale_Bar implements PlugIn {
     private static final String TITLE = "Calm Scale Bar";
+    // ImageJ's own Scale Bar command uses this name too, so each of the two replaces the other's bar.
+    private static final String NAME = "|SB|";
 
     @Override
     public void run(String arg) {
-        // The first version whose Scale Bar command labels every width correctly.
-        if (IJ.versionLessThan("1.54f")) return;
+        if (IJ.versionLessThan("1.53t")) return;
         ImagePlus current = WindowManager.getCurrentImage();
         if (current == null) {
             IJ.noImage();
             return;
         }
-        String reason = CalmCorner.skipReason(current, current);
+        String unit = CalmCorner.unit(current);
+        String reason = CalmCorner.skipReason(current, unit);
         if (reason != null) {
-            message(current.getTitle() + ". " + reason);
+            refuse(current.getTitle() + ": " + reason);
             return;
         }
 
         GenericDialog dialog = new GenericDialog(TITLE);
-        dialog.addNumericField("Width", 0, 0, 8, current.getCalibration().getUnit());
+        dialog.addNumericField("Width", 0, 0, 8, unit);
         dialog.addNumericField("Font size", 0, 0, 8, "pixels");
-        dialog.addMessage("Enter 0 for automatic width or font size.");
+        dialog.addMessage("0 = automatic");
         dialog.addCheckbox("All open images, same corner", false);
         dialog.addCheckbox("Background box if no corner is calm", false);
         dialog.showDialog();
         if (dialog.wasCanceled()) return;
-
         double width = dialog.getNextNumber();
         double font = dialog.getNextNumber();
         boolean all = dialog.getNextBoolean();
-        boolean background = dialog.getNextBoolean();
-        if (dialog.invalidNumber() || !Double.isFinite(width) || width < 0
-                || font < 0 || font != (int)font) {
-            message("Enter a non-negative width and a whole font size of zero or more.");
+        boolean box = dialog.getNextBoolean();
+        if (dialog.invalidNumber()) {
+            refuse(dialog.getErrorMessage());
             return;
         }
 
         List<ImagePlus> images = new ArrayList<>();
         images.add(current);
-        int[] ids = all ? WindowManager.getIDList() : null;
-        if (ids != null) {
-            for (int id : ids) {
+        int[] open = all ? WindowManager.getIDList() : null;
+        if (open != null) {
+            for (int id : open) {
                 ImagePlus image = WindowManager.getImage(id);
                 if (image == null || image == current) continue;
-                reason = CalmCorner.skipReason(image, current);
+                reason = CalmCorner.skipReason(image, unit);
                 if (reason == null) images.add(image);
-                else IJ.log(image.getTitle() + " skipped. " + reason);
+                else IJ.log(image.getTitle() + " skipped: " + reason);
             }
         }
-
         try {
-            CalmCorner.Choice choice = CalmCorner.pick(width, (int)font, background,
-                    images.toArray(new ImagePlus[0]));
+            CalmCorner.Choice choice = CalmCorner.pick(width, (int)font, images.toArray(new ImagePlus[0]));
+            boolean boxed = box && choice.contrast < CalmCorner.WEAK;
             for (CalmCorner.Bar bar : choice.bars) {
-                apply(choice, bar);
-                log(choice, bar);
+                draw(choice, bar, boxed);
+                log(choice, bar, boxed);
             }
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            message(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            refuse(e.getMessage());
         }
     }
 
-    private static void message(String text) {
-        if (IJ.isMacro() || Macro.getOptions() != null) IJ.log(TITLE + ". " + text);
+    private static void refuse(String text) {
+        Recorder.disableCommandRecording();
+        if (IJ.isMacro()) IJ.log(TITLE + ": " + text);
         else IJ.showMessage(TITLE, text);
     }
 
-    private static void apply(CalmCorner.Choice choice, CalmCorner.Bar bar) {
-        String options = "width=" + choice.widthOption + " height=" + choice.widthOption
-                + " thickness=" + bar.thickness + " font=" + bar.fontSize
-                + " color=" + choice.color + " background=" + choice.background
-                + " location=[" + choice.corner + "] horizontal bold overlay";
-        // Only the outer command belongs in the recording. IJ.run clears the caller's options.
-        boolean recording = Recorder.record;
-        String previous = Macro.getOptions();
-        try {
-            Recorder.record = false;
-            IJ.run(bar.image, "Scale Bar...", options);
-        } finally {
-            Recorder.record = recording;
-            Macro.setOptions(previous);
-        }
-
+    private static void draw(CalmCorner.Choice choice, CalmCorner.Bar bar, boolean boxed) {
+        Color ink = choice.color.equals("White") ? Color.WHITE : Color.BLACK;
         Overlay overlay = bar.image.getOverlay();
-        int last = overlay == null ? -1 : overlay.size() - 1;
-        if (last < 1 || !"|SB|".equals(overlay.get(last).getName())
-                || !(overlay.get(last) instanceof TextRoi))
-            throw new IllegalStateException("ImageJ could not add a scale bar to " + bar.image.getTitle() + ".");
+        if (overlay == null) overlay = new Overlay();
+        overlay.remove(NAME);
+        if (boxed) {
+            Rectangle area = bar.line.union(bar.text);
+            area.grow(bar.font.getSize() / 3, bar.font.getSize() / 3);
+            overlay.add(filled(area, ink == Color.WHITE ? Color.BLACK : Color.WHITE), NAME);
+        }
+        overlay.add(filled(bar.line, ink), NAME);
+        TextRoi text = new TextRoi(bar.text.x, bar.text.y, choice.label, bar.font);
+        text.setAntialiased(true);
+        text.setStrokeColor(ink);
+        overlay.add(text, NAME);
+        bar.image.setOverlay(overlay);
     }
 
-    private static void log(CalmCorner.Choice choice, CalmCorner.Bar bar) {
-        String count = bar.planesRead == bar.totalPlanes ? bar.planesRead + (bar.planesRead == 1 ? " plane" : " planes")
-                : "sampled " + bar.planesRead + " of " + bar.totalPlanes + " planes evenly, first and last included";
-        String note = "";
-        if (!choice.background.equals("None"))
-            note = ". No corner is calm. Added a " + choice.background.toLowerCase(java.util.Locale.ROOT)
-                    + " background box to improve contrast.";
-        else if (choice.contrast < 3)
-            note = ". No corner is calm. A background box helps.";
-        IJ.log(bar.image.getTitle() + " | " + choice.widthOption + " " + choice.unit
-                + " | " + choice.corner + " | " + choice.color
-                + " | contrast " + IJ.d2s(bar.contrast, 2) + ":1 | " + count + note);
+    private static Roi filled(Rectangle area, Color color) {
+        Roi roi = new Roi(area);
+        roi.setFillColor(color);
+        return roi;
+    }
+
+    private static void log(CalmCorner.Choice choice, CalmCorner.Bar bar, boolean boxed) {
+        String line = bar.image.getTitle() + ": " + choice.label + ", " + choice.corner.toLowerCase() + ", " + choice.color.toLowerCase();
+        if (boxed) line += " on a box, because no corner is calm";
+        else line += ", contrast " + IJ.d2s(bar.contrast, 1) + (choice.contrast < CalmCorner.WEAK
+                ? ". No corner is calm. A background box helps" : "");
+        if (bar.positionsRead < bar.positions) line += ". Looked at " + bar.positionsRead + " of " + bar.positions + " positions";
+        if (!CalmCorner.squarePixels(bar.image)) line += ". The pixels are not square: the bar is true across, not up and down";
+        IJ.log(line + ".");
     }
 }

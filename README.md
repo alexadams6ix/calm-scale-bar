@@ -1,12 +1,12 @@
 # Calm Scale Bar
 
 Calm Scale Bar finds a quiet corner of a microscope image.
-It asks ImageJ to add a black or white scale bar as an editable overlay.
-The bar appears on every slice.
+It puts a black or white scale bar there, as an overlay on every slice.
+Your pixels stay as they are.
 
 ## Install
 
-You need Fiji, or ImageJ 1.54f or later with Java 8 or later.
+You need Fiji, or ImageJ 1.53t or later with Java 8 or later.
 
 - In Fiji, open **Help > Update... > Manage update sites**.
   Add **Calm Scale Bar** with the URL `https://alexadams6ix.github.io/calm-scale-bar/`.
@@ -30,10 +30,9 @@ The narrowest field sets the automatic width.
 Images need the same unit as the active image.
 The Log names skipped images and gives the reason.
 
-**Background box if no corner is calm** adds a contrasting box if the best ratio is below 3 to 1.
-The Log reports contrast against the original image.
-Use **Analyze > Tools > Scale Bar...** to edit the bar.
-Run Calm Scale Bar again to replace it.
+**Background box if no corner is calm** puts a black or white box behind the bar if the best contrast is below 3 to 1.
+Run Calm Scale Bar again to replace the bar.
+ImageJ's own **Analyze > Tools > Scale Bar...** replaces it too.
 
 ## Macro
 
@@ -48,18 +47,19 @@ The result includes `corner`, `color`, `width`, `contrast` and a `bars` entry fo
 
 ## How it chooses
 
-In each corner, it checks the displayed pixels under the bar and label.
-Where 95% reach 4.5 to 1 contrast on every sampled plane, the least variation in lightness wins.
-If no corner passes, it picks the colour and corner with the highest minimum contrast.
+It looks at the pixels under the bar and its label in each corner, on every slice, the way ImageJ shows them.
+A corner passes if 95% of those pixels have a contrast of at least 4.5 to 1 with white or with black.
+Of the corners that pass, it takes one where the lightness varies least.
+Corners less than two L* units apart count as equal, and then the order is lower right, lower left, upper right, upper left.
+If no corner passes, it takes the corner and colour with the best contrast.
 
 ## Limits
 
 It does not know what a cell is.
 It does not check your scale.
-It checks up to 400 evenly spaced planes per image, including the first and last.
-It can miss a cell between them.
-Composite mode adds the visible channels.
-Color and Grayscale modes check active channels separately.
+Of a stack with more than 400 slices or time points, it looks at 400 that are evenly spaced, and it can miss a cell between them.
+In Composite mode it looks at the channels you have switched on. In Color and Grayscale modes it looks at every channel.
+The bar is horizontal. If the pixels aren't square, the Log says so.
 
 ## Licence
 

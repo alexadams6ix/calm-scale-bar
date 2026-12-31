@@ -20,6 +20,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 8
       - name: The site as it is now
         run: git fetch --depth 1 origin site && git worktree add site FETCH_HEAD || git worktree add --orphan -b site site
       - name: Get Fiji
@@ -30,7 +34,7 @@ jobs:
       - name: Build with ImageJ's Java 8 library
         run: |
           curl -sSfL -o ij.jar https://repo1.maven.org/maven2/net/imagej/ij/1.54p/ij-1.54p.jar
-          IJ_JAR=ij.jar JAVA_HOME= ./build.sh
+          IJ_JAR=ij.jar ./build.sh
           cp build/Calm_Scale_Bar.jar publisher/Fiji/plugins/
       - name: Write the site
         run: |

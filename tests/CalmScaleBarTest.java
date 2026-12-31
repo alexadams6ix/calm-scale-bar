@@ -19,6 +19,7 @@ import ij.process.LUT;
 import ij.process.ShortProcessor;
 
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.util.Arrays;
 
@@ -34,6 +35,7 @@ public class CalmScaleBarTest {
         test("sizes", CalmScaleBarTest::sizes);
         test("percentile", CalmScaleBarTest::percentile);
         test("shared choice", CalmScaleBarTest::shared);
+        test("odd input", CalmScaleBarTest::odd);
         test("virtual stack", CalmScaleBarTest::virtual);
         test("editable overlay", CalmScaleBarTest::editable);
         test("batch macro", CalmScaleBarTest::batch);
@@ -64,6 +66,10 @@ public class CalmScaleBarTest {
                 && Math.abs(choice.contrast - contrast) < 1e-6,
                 "expected " + corner + " " + color + " " + contrast + ", got "
                         + choice.corner + " " + choice.color + " " + choice.contrast);
+    }
+
+    private static double gray(int level) {
+        return Math.pow((level / 255.0 + 0.055) / 1.055, 2.4);
     }
 
     private static ImagePlus calibrated(ImagePlus image, double pixelWidth) {
@@ -119,7 +125,7 @@ public class CalmScaleBarTest {
         // Across all three visits, only the upper right is always black.
         expect(choice, "Upper Right", "White", 21);
         // Three slices are below the cap, and the second stays selected.
-        check(choice.bars[0].planesRead == 3 && slide.getCurrentSlice() == 2, "three planes, slice 2");
+        check(choice.bars[0].positionsRead == 3 && slide.getCurrentSlice() == 2, "three positions, slice 2");
         // Analysis has no reason to add an overlay or change the 60 by 50 selection.
         check(slide.getOverlay() == null && slide.getRoi().getBounds().equals(new Rectangle(30, 40, 60, 50)),
                 "analysis leaves selection and overlay alone");
@@ -150,6 +156,13 @@ public class CalmScaleBarTest {
         Arrays.fill((int[])rgb.getPixels(), 0x00ff00);
         // Pure green has luminance 0.7152. Black reaches (0.7152+0.05)/0.05.
         expect(CalmCorner.pick(image(rgb)), "Lower Right", "Black", 15.304);
+        Arrays.fill((short[])shorts.getPixels(), (short)1200);
+        ImagePlus threshold = image(shorts);
+        threshold.setDisplayRange(0, 4095);
+        // 1200 of 4095 is dark, until a black and white threshold from 1000 shows it as white.
+        expect(CalmCorner.pick(threshold), "Lower Right", "White", 1.05 / (0.05 + gray(1200 * 256 / 4096)));
+        shorts.setThreshold(1000, 4095, ImageProcessor.BLACK_AND_WHITE_LUT);
+        expect(CalmCorner.pick(threshold), "Lower Right", "Black", 21);
     }
 
     private static void channels() {
@@ -165,45 +178,50 @@ public class CalmScaleBarTest {
         // Green at full strength adds 0.7152 to zero.
         expect(CalmCorner.pick(composite), "Lower Right", "Black", 15.304);
 
-        ImagePlus overlap = stackOf(solid(160), solid(160));
+        ImagePlus overlap = stackOf(solid(128), solid(128));
         overlap.setDimensions(2, 1, 1);
-        CompositeImage sum = new CompositeImage(overlap, CompositeImage.COMPOSITE);
-        sum.setChannelLut(LUT.createLutFromColor(Color.WHITE), 1);
-        sum.setChannelLut(LUT.createLutFromColor(Color.WHITE), 2);
-        // 160 + 160 saturates at 255 in each RGB component of the single merged view.
-        expect(CalmCorner.pick(sum), "Lower Right", "Black", 21);
+        CompositeImage both = new CompositeImage(overlap, CompositeImage.COMPOSITE);
+        both.setChannelLut(LUT.createLutFromColor(Color.WHITE), 1);
+        both.setChannelLut(LUT.createLutFromColor(Color.WHITE), 2);
+        // 128 + 128 saturates at 255. The largest of the two is still 128.
+        expect(CalmCorner.pick(both), "Lower Right", "Black", 21);
+        both.setProp("CompositeProjection", "Max");
+        expect(CalmCorner.pick(both), "Lower Right", "Black", (gray(128) + 0.05) / 0.05);
+
+        CompositeImage single = new CompositeImage(image(solid(128)), CompositeImage.COMPOSITE);
+        // ImageJ shows a single channel in gray, not in the red of a first channel.
+        expect(CalmCorner.pick(single), "Lower Right", "Black", (gray(128) + 0.05) / 0.05);
 
         ImagePlus multi = stackOf(solid(0), cells(0), solid(0), cells(1),
                 solid(0), solid(0), solid(0), cells(2));
         multi.setDimensions(2, 2, 2);
         CompositeImage gray = new CompositeImage(multi, CompositeImage.GRAYSCALE);
         gray.setPosition(1, 2, 2);
-        gray.getActiveChannels()[1] = true;
         Choice choice = CalmCorner.pick(gray);
-        // Only the upper left stays dark across the second channel's three visits.
+        // The first channel is shown, and the second one has cells in three corners.
         expect(choice, "Upper Left", "White", 21);
-        // Two channels times two slices times two frames give eight views. C1 Z2 T2 is index 7.
-        check(choice.bars[0].planesRead == 8 && gray.getCurrentSlice() == 7 && gray.getChannel() == 1,
+        // Two slices times two frames give four positions. C1 Z2 T2 is index 7.
+        check(choice.bars[0].positionsRead == 4 && gray.getCurrentSlice() == 7 && gray.getChannel() == 1,
                 "grayscale C, Z and T");
-        gray.getActiveChannels()[1] = false;
-        // Channel 1 is blank on all four z and t combinations.
-        expect(CalmCorner.pick(gray), "Lower Right", "White", 21);
-        CompositeImage color = new CompositeImage(pair, CompositeImage.COLOR);
-        color.getActiveChannels()[1] = true;
         // Black and green in separate views give black 1 and white 1.05/0.7652 at worst.
-        expect(CalmCorner.pick(color), "Lower Right", "White", 1.05 / 0.7652);
+        expect(CalmCorner.pick(new CompositeImage(pair, CompositeImage.COLOR)), "Lower Right", "White", 1.05 / 0.7652);
+    }
+
+    private static boolean inside(ImagePlus image, CalmCorner.Bar bar) {
+        return new Rectangle(image.getWidth(), image.getHeight()).contains(bar.line.union(bar.text)) && bar.text.width > 4;
     }
 
     private static void sizes() {
-        Choice tiny = CalmCorner.pick(image(new ByteProcessor(40, 40)));
+        ImagePlus tiny = image(new ByteProcessor(40, 40));
+        Choice choice = CalmCorner.pick(tiny);
         // A fifth is 8 µm, so 5 is the largest allowed width.
-        check(tiny.width == 5 && new Rectangle(40, 40).contains(tiny.bars[0].bounds), "tiny image");
-        Choice wide = CalmCorner.pick(image(new ByteProcessor(4096, 256)));
+        check(choice.width == 5 && inside(tiny, choice.bars[0]), "tiny image");
+        ImagePlus wide = image(new ByteProcessor(4096, 256));
+        choice = CalmCorner.pick(wide);
         // A fifth is 819.2 µm. The 500 µm bar needs 500 pixels.
-        check(wide.width == 500 && wide.bars[0].bounds.width == 500
-                && new Rectangle(4096, 256).contains(wide.bars[0].bounds), "wide image");
+        check(choice.width == 500 && choice.bars[0].line.width == 500 && inside(wide, choice.bars[0]), "wide image");
         // A 5-pixel height cannot hold even the 6-pixel minimum type.
-        reject(image(new ByteProcessor(100, 5)), "do not fit");
+        reject(image(new ByteProcessor(100, 5)), "does not fit");
         // ImageJ's default unit is pixel, so a physical size cannot be inferred.
         reject(new ImagePlus("uncalibrated", solid(0)), "Analyze > Set Scale...");
     }
@@ -219,34 +237,58 @@ public class CalmScaleBarTest {
 
     private static void percentile() {
         ByteProcessor ip = solid(0);
-        ImagePlus slide = image(ip);
-        // (256 + 256) / 100
-        int margin = 5;
-        int bottom = N - margin - 13;
-        Rectangle lr = new Rectangle(N - margin - 50, bottom, 50, 13);
-        // At 256 pixels, the 50-pixel bar beats the label width. Height is 2 + floor(9*1.25).
-        check(CalmCorner.pick(slide).bars[0].bounds.equals(lr), "native box geometry");
+        CalmCorner.Bar bar = CalmCorner.pick(image(ip)).bars[0];
+        // The margin is (256 + 256) / 100 and the 50-pixel bar is wider than its label.
+        Rectangle lr = new Rectangle(N - 5 - 50, bar.line.y, 50, bar.line.height + bar.text.height);
+        check(bar.line.x == lr.x && bar.line.width == 50 && lr.y + lr.height == N - 5
+                && bar.text.y == bar.line.y + bar.line.height, "geometry " + bar.line + " " + bar.text);
+        int allowed = lr.width * lr.height / 20;
         for (int corner = 0; corner < 4; corner++) {
-            int x = corner % 2 == 0 ? lr.x : margin;
-            int y = corner < 2 ? bottom : margin;
-            for (int i = 0; i < 32; i++) ip.set(x + i, y, 255);
+            int x = corner % 2 == 0 ? lr.x : 5;
+            int y = corner < 2 ? lr.y : 5;
+            for (int i = 0; i < allowed; i++) ip.set(x + i, y, 255);
         }
-        // 32 of 650 can fail because 618/650 is above 95%.
-        expect(CalmCorner.pick(slide), "Lower Right", "White", 21);
-        ip.set(lr.x + 32, bottom, 255);
-        // 617/650 is below 95%. Lower left is the next tied corner.
-        expect(CalmCorner.pick(slide), "Lower Left", "White", 21);
-
-        ip = solid(0);
-        for (int y = lr.y; y < lr.y + lr.height; y++)
-            for (int x = lr.x; x < lr.x + 25; x++) ip.set(x, y, 8);
-        // Half 0 and half 8 gives L* deviation 1.10, within two of the empty corners.
-        expect(CalmCorner.pick(image(ip)), "Lower Right", "White",
-                1.05 / (0.05 + 8.0 / 255 / 12.92));
-        for (int y = lr.y; y < lr.y + lr.height; y++)
-            for (int x = lr.x; x < lr.x + 25; x++) ip.set(x, y, 32);
-        // Half 0 and half 32 gives L* deviation about 6.1, so the empty lower left wins.
+        // One pixel in twenty may fail.
+        expect(CalmCorner.pick(image(ip)), "Lower Right", "White", 21);
+        ip.set(lr.x + allowed, lr.y, 255);
+        // One more is too many. Lower left is the next tied corner.
         expect(CalmCorner.pick(image(ip)), "Lower Left", "White", 21);
+
+        for (int level : new int[] {8, 32}) {
+            ip = solid(0);
+            for (int y = lr.y; y < lr.y + lr.height; y++)
+                for (int x = lr.x; x < lr.x + 25; x++) ip.set(x, y, level);
+            // Half 0 and half 8 spreads L* by 1.1, within two of the empty corners. With 32 it is about 6.
+            if (level == 8) expect(CalmCorner.pick(image(ip)), "Lower Right", "White", 1.05 / (0.05 + 8.0 / 255 / 12.92));
+            else expect(CalmCorner.pick(image(ip)), "Lower Left", "White", 21);
+        }
+    }
+
+    private static void odd() {
+        // A fifth of 256 times 0.2 nm is 1.02e-8 m.
+        ImagePlus metres = new ImagePlus("metres", solid(0));
+        metres.getCalibration().setUnit("m");
+        metres.getCalibration().pixelWidth = 2e-10;
+        Choice choice = CalmCorner.pick(metres);
+        check(choice.label.equals("1e-8 m") && choice.bars[0].line.width == 50, choice.label);
+        check(CalmCorner.pick(1.25, 0, image(solid(0))).label.equals("1.25 \u00b5m"), "a chosen width");
+        // Five ways to write the micrometre are one unit.
+        for (String name : new String[] {"um", "micron", "microns", "\u03bcm", "micrometer"}) {
+            ImagePlus other = image(solid(0));
+            other.getCalibration().setUnit(name);
+            check(CalmCorner.pick(image(solid(0)), other).label.equals("50 \u00b5m"), name);
+        }
+        FloatProcessor holes = new FloatProcessor(N, N);
+        Arrays.fill((float[])holes.getPixels(), Float.NaN);
+        holes.setMinAndMax(0, 1);
+        // ImageJ shows a missing value as black.
+        expect(CalmCorner.pick(image(holes)), "Lower Right", "White", 21);
+        ImagePlus closed = image(solid(0));
+        closed.flush();
+        reject(closed, "no pixels");
+        ImagePlus tilted = image(solid(0));
+        tilted.getCalibration().pixelWidth = -1;
+        reject(tilted, "Set Scale...");
     }
 
     private static void shared() {
@@ -286,9 +328,9 @@ public class CalmScaleBarTest {
         Choice choice = CalmCorner.pick(slide);
         // 399 gaps span 1999 steps, so each gap is 5 or 6 with both endpoints present.
         check(source.reads == 400 && source.first == 1 && source.last == 2000 && source.even,
-                "400 evenly spaced processor reads, got " + source.reads);
+                "400 evenly spaced reads, got " + source.reads);
         // The report must count the sampled views once each.
-        check(choice.bars[0].planesRead == 400 && choice.bars[0].totalPlanes == 2000, "sampling report");
+        check(choice.bars[0].positionsRead == 400 && choice.bars[0].positions == 2000, "sampling report");
     }
 
     private static void run(ImagePlus image, String options) {
@@ -322,7 +364,7 @@ public class CalmScaleBarTest {
         run(slide, "width=10 font=8");
         run(slide, "width=50 font=9");
         Overlay result = slide.getOverlay();
-        // The marker plus one native line and one native label make three objects after two runs.
+        // The marker, one line and one label make three objects after two runs.
         check(result.size() == 3 && result.get(0) == marker && result.get(2) instanceof TextRoi
                 && "|SB|".equals(result.get(1).getName()) && "|SB|".equals(result.get(2).getName()),
                 "one editable bar and an untouched marker");
@@ -374,7 +416,8 @@ public class CalmScaleBarTest {
         // 0.5/0.01 is 50 pixels. The label must retain its decimal.
         check(overlay.get(1).getBounds().width == 50
                 && ((TextRoi)overlay.get(2)).getText().trim().equals("0.5 µm"), "fractional label");
-        // The backing adds max(2,50/20) pixels on all four sides to a 50 by 13 box.
-        check(overlay.get(0).getBounds().getSize().equals(new java.awt.Dimension(54, 17)), "padded dimensions");
+        // A third of the 9-pixel type on all four sides.
+        Rectangle ink = overlay.get(1).getBounds().union(overlay.get(2).getBounds());
+        check(overlay.get(0).getBounds().getSize().equals(new Dimension(ink.width + 6, ink.height + 6)), "box size");
     }
 }

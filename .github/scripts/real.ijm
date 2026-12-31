@@ -17,4 +17,3 @@ for (i = 0; i < names.length; i++) {
 }
 log = getInfo("log");
 print(log);
-run("Quit");

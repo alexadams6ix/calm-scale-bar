@@ -1,23 +1,26 @@
 package ai.imagera.imagej;
 
 import ij.CompositeImage;
-import ij.IJ;
 import ij.ImagePlus;
 import ij.ImageStack;
+import ij.gui.TextRoi;
 import ij.measure.Calibration;
-import ij.process.ByteProcessor;
+import ij.process.ColorProcessor;
 import ij.process.ImageProcessor;
 import ij.process.LUT;
 
 import java.awt.Font;
 import java.awt.Rectangle;
-import java.awt.image.ColorModel;
 import java.math.BigDecimal;
 import java.util.Arrays;
 
+/** Finds the emptiest corner for a scale bar and the ink that can be read there. Changes nothing in the images. */
 public final class CalmCorner {
     private static final String[] CORNERS = {"Lower Right", "Lower Left", "Upper Right", "Upper Left"};
-    private static final int MAX_PLANES = 400;
+    private static final int MAX_POSITIONS = 400;
+    private static final double READABLE = 4.5;
+    static final double WEAK = 3;
+    private static final double SAME = 2;
     private static final double[] LINEAR = new double[256];
 
     static {
@@ -30,378 +33,263 @@ public final class CalmCorner {
     private CalmCorner() {}
 
     public static final class Choice {
-        public final String corner, color, background, unit;
-        public final double width, contrast, deviation;
+        /** "Lower Right", "Lower Left", "Upper Right" or "Upper Left". */
+        public final String corner;
+        /** "White" or "Black". */
+        public final String color;
+        /** The length of the bar in the unit of the images, and its label. */
+        public final double width;
+        public final String label;
+        /** The contrast ratio that 95% of the pixels under the bar reach in the worst position of all images. */
+        public final double contrast;
+        /** One bar for each image. */
         public final Bar[] bars;
-        final String widthOption;
 
-        private Choice(Layout[] layouts, Score[] scores, int cornerIndex, boolean boxed,
-                       double width, String widthOption) {
-            Score score = scores[cornerIndex];
-            boolean white = score.white >= 4.5 || score.white >= score.black;
-            this.corner = CORNERS[cornerIndex];
+        private Choice(Layout[] layouts, Score[] scores, int corner, double width, String label) {
+            boolean white = scores[corner].white >= READABLE || scores[corner].white >= scores[corner].black;
+            this.corner = CORNERS[corner];
             this.color = white ? "White" : "Black";
-            this.background = boxed ? (white ? "Black" : "White") : "None";
             this.width = width;
-            this.widthOption = widthOption;
-            this.unit = layouts[0].image.getCalibration().getUnit();
-            this.contrast = white ? score.white : score.black;
-            this.deviation = score.deviation;
+            this.label = label;
+            this.contrast = scores[corner].best();
             this.bars = new Bar[layouts.length];
-            for (int i = 0; i < bars.length; i++)
-                bars[i] = new Bar(layouts[i], cornerIndex, white, boxed);
+            for (int i = 0; i < bars.length; i++) bars[i] = new Bar(layouts[i], corner, white);
         }
     }
 
     public static final class Bar {
         public final ImagePlus image;
-        public final int thickness, fontSize, planesRead, totalPlanes;
+        /** Where the line and the label go, in pixels. */
+        public final Rectangle line, text;
+        public final Font font;
         public final double contrast;
-        public final Rectangle bounds;
+        /** A position is one slice at one time, with all its channels. */
+        public final int positionsRead, positions;
 
-        private Bar(Layout layout, int index, boolean white, boolean boxed) {
-            Box box = (boxed ? layout.padded : layout.plain)[index];
+        private Bar(Layout layout, int corner, boolean white) {
+            Rectangle box = layout.boxes[corner];
             image = layout.image;
-            fontSize = layout.fontSize;
-            thickness = layout.thickness;
-            bounds = box.bounds;
-            contrast = white ? box.score.white : box.score.black;
-            totalPlanes = layout.display.planes;
-            planesRead = Math.min(MAX_PLANES, totalPlanes);
+            font = layout.font;
+            line = new Rectangle(box.x + (box.width - layout.length) / 2, box.y, layout.length, layout.thickness);
+            text = new Rectangle(box.x + (box.width - layout.text.width) / 2, box.y + layout.thickness,
+                    layout.text.width, layout.text.height);
+            contrast = white ? layout.scores[corner].white : layout.scores[corner].black;
+            positions = layout.positions;
+            positionsRead = Math.min(MAX_POSITIONS, positions);
         }
     }
 
+    /** One corner and one ink for all these images. They need the same unit. */
     public static Choice pick(ImagePlus... images) {
-        return pick(0, 0, false, images);
+        return pick(0, 0, images);
     }
 
-    static Choice pick(double width, int fontSize, boolean allowBackground, ImagePlus... images) {
-        if (images == null || images.length == 0)
-            throw new IllegalArgumentException("Choose at least one image.");
-        if (!Double.isFinite(width) || width < 0 || fontSize < 0)
-            throw new IllegalArgumentException("Width and font size must be zero or positive.");
-
-        BigDecimal narrowest = null;
+    /** The same with a chosen width in the unit of the images and a font size in pixels. 0 means automatic. */
+    public static Choice pick(double width, int fontSize, ImagePlus... images) {
+        if (images.length == 0) throw new IllegalArgumentException("Choose at least one image.");
+        if (!(width >= 0) || Double.isInfinite(width) || fontSize < 0)
+            throw new IllegalArgumentException("Width and font size must be zero or more.");
+        String unit = unit(images[0]);
+        double field = Double.POSITIVE_INFINITY;
         for (ImagePlus image : images) {
-            if (image == null) throw new IllegalArgumentException("Choose an open image.");
-            String reason = skipReason(image, images[0]);
-            if (reason != null)
-                throw new IllegalArgumentException(image.getTitle() + ". " + reason);
-            BigDecimal field = BigDecimal.valueOf(image.getCalibration().pixelWidth)
-                    .multiply(BigDecimal.valueOf(image.getWidth()));
-            narrowest = narrowest == null ? field : narrowest.min(field);
+            String reason = skipReason(image, unit);
+            if (reason != null) throw new IllegalArgumentException(image.getTitle() + ": " + reason);
+            field = Math.min(field, image.getCalibration().pixelWidth * image.getWidth());
         }
-        if (width == 0)
-            width = automaticWidth(narrowest.divide(BigDecimal.valueOf(5)));
-        if (width <= 0 || !Double.isFinite(width))
-            throw new IllegalArgumentException("Check the image scale with Analyze > Set Scale...");
-
-        BigDecimal number = BigDecimal.valueOf(width).stripTrailingZeros();
-        String option = number.toPlainString();
-        String length = option;
-        if (number.scale() > 7) {
-            if (number.precision() > 10)
-                throw new IllegalArgumentException("Use fewer significant digits for the width.");
-            int exponent = number.precision() - number.scale() - 1;
-            option = number.movePointLeft(exponent).toPlainString() + "E" + exponent;
-            length = IJ.d2s(width, -Math.max(1, number.precision() - 1));
-        }
+        BigDecimal length = width > 0 ? BigDecimal.valueOf(width) : round(field / 5);
+        String label = number(length) + " " + unit;
 
         Layout[] layouts = new Layout[images.length];
-        for (int i = 0; i < images.length; i++)
-            layouts[i] = new Layout(images[i], width, length, fontSize, allowBackground);
-        for (Layout layout : layouts)
+        for (int i = 0; i < images.length; i++) layouts[i] = new Layout(images[i], length.doubleValue(), label, fontSize);
+        Score[] scores = {new Score(), new Score(), new Score(), new Score()};
+        for (Layout layout : layouts) {
             layout.measure();
-
-        Score[] scores = combine(layouts, false);
-        int corner = select(scores);
-        boolean boxed = allowBackground && scores[corner].bestContrast() < 3;
-        if (boxed) {
-            scores = combine(layouts, true);
-            corner = select(scores);
+            for (int i = 0; i < 4; i++) scores[i].include(layout.scores[i]);
         }
-        return new Choice(layouts, scores, corner, boxed, width, option);
+        return new Choice(layouts, scores, select(scores), length.doubleValue(), label);
     }
 
-    static String skipReason(ImagePlus image, ImagePlus reference) {
+    /** Why this image gets no bar, or null. */
+    static String skipReason(ImagePlus image, String unit) {
+        if (image.getProcessor() == null) return "it has no pixels.";
+        double size = image.getCalibration().pixelWidth;
+        String own = unit(image);
+        if (own.isEmpty() || own.startsWith("pixel") || !(size > 0) || Double.isInfinite(size))
+            return "it has no scale. Use Analyze > Set Scale... first.";
+        return own.equals(unit) ? null : "its unit is " + own + ", not " + unit + ".";
+    }
+
+    /** The unit as it is printed. Files name the micrometre in five ways, one of them with a Greek mu. */
+    static String unit(ImagePlus image) {
+        String unit = image.getCalibration().getUnit();
+        unit = unit == null ? "" : unit.trim();
+        return unit.matches("um|\u03bcm|micron|microns|micrometers?") ? "\u00b5m" : unit;
+    }
+
+    static boolean squarePixels(ImagePlus image) {
         Calibration cal = image.getCalibration();
-        String unit = cal.getUnit();
-        if (unit == null || unit.trim().isEmpty() || unit.trim().equalsIgnoreCase("pixel")
-                || unit.trim().equalsIgnoreCase("pixels") || !(cal.pixelWidth > 0)
-                || !Double.isFinite(cal.pixelWidth))
-            return "No physical scale. Use Analyze > Set Scale...";
-        if (!unit.equals(reference.getCalibration().getUnit()))
-            return "Different unit (" + unit + ").";
-        return null;
+        return Math.abs(cal.pixelHeight - cal.pixelWidth) <= 1e-3 * cal.pixelWidth && cal.getYUnit().equals(cal.getXUnit());
     }
 
-    private static double automaticWidth(BigDecimal limit) {
-        // Keep decimal boundaries exact even for calibrations expressed in metres.
-        int exponent = limit.precision() - limit.scale() - 1;
-        int digit = limit.movePointLeft(exponent).intValue();
-        return BigDecimal.valueOf(digit >= 5 ? 5 : digit >= 2 ? 2 : 1)
-                .scaleByPowerOfTen(exponent).doubleValue();
+    /** The largest 1, 2 or 5 times a power of ten that is not above the limit. */
+    private static BigDecimal round(double limit) {
+        BigDecimal exact = BigDecimal.valueOf(limit);
+        int exponent = exact.precision() - exact.scale() - 1;
+        int digit = exact.movePointLeft(exponent).intValue();
+        return BigDecimal.valueOf(digit >= 5 ? 5 : digit >= 2 ? 2 : 1).scaleByPowerOfTen(exponent);
+    }
+
+    private static String number(BigDecimal value) {
+        double size = value.doubleValue();
+        BigDecimal exact = value.stripTrailingZeros();
+        if (size >= 1e-4 && size < 1e6) return exact.toPlainString();
+        int exponent = exact.precision() - exact.scale() - 1;
+        return exact.movePointLeft(exponent).toPlainString() + "e" + exponent;
+    }
+
+    private static int select(Score[] scores) {
+        double calmest = Double.POSITIVE_INFINITY;
+        int strongest = 0;
+        for (int i = 0; i < 4; i++) {
+            if (scores[i].best() >= READABLE) calmest = Math.min(calmest, scores[i].spread);
+            if (scores[i].best() > scores[strongest].best()) strongest = i;
+        }
+        for (int i = 0; i < 4; i++)
+            if (scores[i].best() >= READABLE && scores[i].spread < calmest + SAME) return i;
+        return strongest;
     }
 
     private static final class Layout {
         final ImagePlus image;
-        final Display display;
-        final int fontSize, thickness;
-        final Box[] plain = new Box[4];
-        final Box[] padded = new Box[4];
+        final Font font;
+        final int thickness, length, positions;
+        final Rectangle text;
+        final Rectangle[] boxes = new Rectangle[4];
+        final Score[] scores = {new Score(), new Score(), new Score(), new Score()};
 
-        Layout(ImagePlus image, double width, String length, int font, boolean background) {
+        Layout(ImagePlus image, double width, String label, int fontSize) {
             this.image = image;
             int w = image.getWidth(), h = image.getHeight();
-            // At 8 cm and 300 dpi, 945 pixels give about 8 pt type and a 1.5 pt stroke.
-            fontSize = font > 0 ? font : Math.max(6, Math.min((int)Math.round(w / 28.35), h / 5));
-            thickness = Math.max(1, Math.min((int)Math.round(w / 151.2), h / 25));
-            Calibration cal = image.getCalibration();
-            double pixels = width / cal.pixelWidth;
-            long bar = Math.round(pixels);
-            if (bar < 1)
-                throw new IllegalArgumentException(image.getTitle() + " needs a wider bar to reach one pixel.");
-            if (bar > w || (long)fontSize * 5 / 4 + thickness > h)
-                throw tooLarge(image);
+            // Printed 8 cm wide at 300 dpi (945 pixels) this gives 8 point type and a line of 1.5 point.
+            int size = fontSize > 0 ? fontSize : Math.max(6, Math.min(Math.round(w / 28.35f), h / 5));
+            thickness = Math.max(1, Math.min(Math.round(w / 151.2f), h / 25));
+            font = new Font(Font.SANS_SERIF, Font.BOLD, size);
+            text = new TextRoi(0, 0, label, font).getBounds();
+            length = (int)Math.min(Integer.MAX_VALUE, Math.round(width / image.getCalibration().pixelWidth));
+            positions = image.getStackSize() / image.getNChannels();
 
-            String units = cal.getUnits();
-            String label = length + " " + (units.equals("microns") ? IJ.micronSymbol + "m" : units);
-            ImageProcessor metrics = new ByteProcessor(1, 1);
-            metrics.setFont(new Font("SanSerif", Font.BOLD, fontSize));
-            metrics.setAntialiasedText(image.getBitDepth() == 24 || (image.getBitDepth() == 8
-                    && image.getDisplayRangeMin() == 0 && image.getDisplayRangeMax() == 255));
-            int textWidth = metrics.getStringWidth(label);
-            int bw = Math.max((int)bar, textWidth);
-            int bh = thickness + fontSize + fontSize / 4;
-            int padding = Math.max(2, bw / 20);
             int margin = (w + h) / 100;
-            if (bw > w - margin || bh > h - margin)
-                throw tooLarge(image);
-
-            for (int i = 0; i < 4; i++) {
-                boolean right = i % 2 == 0, lower = i < 2;
-                int x = right ? w - margin - bw : margin;
-                int y = lower ? h - margin - bh : margin;
-                plain[i] = new Box(x, y, bw, bh, w, h);
-                if (background) {
-                    int px = right ? x - 2 * padding : x;
-                    int py = lower ? y - 2 * padding : y;
-                    padded[i] = new Box(px, py, bw + 2 * padding, bh + 2 * padding, w, h);
-                }
-            }
-            display = new Display(image);
+            int bw = Math.max(length, text.width), bh = thickness + text.height;
+            if (length < 1 || bw > w - 2 * margin || bh > h - 2 * margin)
+                throw new IllegalArgumentException(image.getTitle() + ": a bar of " + label
+                        + (length < 1 ? " is shorter than a pixel." : " does not fit with its label."));
+            for (int i = 0; i < 4; i++)
+                boxes[i] = new Rectangle(i % 2 == 0 ? w - margin - bw : margin, i < 2 ? h - margin - bh : margin, bw, bh);
         }
 
         void measure() {
-            int[][] rgb = new int[4][];
-            int largest = 0;
-            Rectangle[] crops = new Rectangle[4];
-            for (int i = 0; i < 4; i++) {
-                Box outer = padded[i] != null && padded[i].fits ? padded[i] : plain[i];
-                if (!outer.fits) continue;
-                crops[i] = outer.bounds;
-                rgb[i] = new int[outer.bounds.width * outer.bounds.height];
-                largest = Math.max(largest, rgb[i].length);
-            }
-            double[] luminance = new double[largest];
-            int count = Math.min(MAX_PLANES, display.planes);
+            View view = new View(image);
+            int count = Math.min(MAX_POSITIONS, positions);
             for (int n = 0; n < count; n++) {
-                int plane = count == 1 ? 0 : (int)Math.round(n * (display.planes - 1.0) / (count - 1));
-                display.read(plane, crops, rgb);
-                for (int i = 0; i < 4; i++) {
-                    plain[i].measure(crops[i], rgb[i], luminance);
-                    if (padded[i] != null) padded[i].measure(crops[i], rgb[i], luminance);
-                }
+                int position = count == 1 ? 0 : (int)Math.round(n * (positions - 1.0) / (count - 1));
+                ImageProcessor[] channels = view.channels(position);
+                for (int i = 0; i < 4; i++)
+                    for (int[] rgb : view.shown(channels, boxes[i])) scores[i].add(rgb);
             }
         }
     }
 
-    private static IllegalArgumentException tooLarge(ImagePlus image) {
-        return new IllegalArgumentException("The scale bar and label do not fit in " + image.getTitle()
-                + ". Reduce the width or font size.");
-    }
-
-    private static final class Display {
+    /** Small pieces of an image, drawn by ImageJ itself, so that they look as they do on the screen. */
+    private static final class View {
+        final ImagePlus image;
         final ImageProcessor current;
         final ImageStack stack;
-        final Channel[] channels;
-        final boolean merged;
-        final int planes, stride;
+        final LUT[] luts;
+        final int mode;
 
-        Display(ImagePlus image) {
+        View(ImagePlus image) {
+            this.image = image;
             current = image.getProcessor();
-            stack = image.getStackSize() == 1 ? null : image.getImageStack();
-            CompositeImage composite = image instanceof CompositeImage ? (CompositeImage)image : null;
-            merged = composite != null && composite.getMode() == CompositeImage.COMPOSITE;
-            stride = image.getNChannels();
-            boolean[] active = composite == null ? null : composite.getActiveChannels();
-            boolean gray = composite != null && composite.getMode() == CompositeImage.GRAYSCALE;
-            Channel[] visible = new Channel[stride];
-            int count = 0;
-            for (int c = 0; c < stride; c++) {
-                if (active != null && c < active.length && !active[c]) continue;
-                LUT lut = composite == null ? null : composite.getChannelLut(c + 1);
-                visible[count++] = new Channel(c, current, lut, gray);
-            }
-            channels = Arrays.copyOf(visible, count);
-            planes = image.getStackSize() / stride * (merged ? 1 : Math.max(1, count));
+            stack = image.getStack();
+            // With a single channel ImageJ ignores the channel's own colours.
+            CompositeImage composite = image instanceof CompositeImage && image.getNChannels() > 1 ? (CompositeImage)image : null;
+            luts = composite == null ? null : composite.getLuts();
+            mode = composite == null ? 0 : composite.getMode();
         }
 
-        void read(int plane, Rectangle[] crops, int[][] rgb) {
-            if (channels.length == 0) return;
-            // C varies fastest on disk. Hidden channels still occupy their original stack slots.
-            int base = (merged ? plane : plane / channels.length) * stride;
-            int first = merged ? 0 : plane % channels.length;
-            int end = merged ? channels.length : first + 1;
-            for (int c = first; c < end; c++) {
-                Channel channel = channels[c];
-                ImageProcessor source = stack == null ? current : stack.getProcessor(base + channel.index + 1);
-                for (int i = 0; i < crops.length; i++) {
-                    Rectangle r = crops[i];
-                    if (r == null) continue;
-                    int p = 0;
-                    for (int y = r.y; y < r.y + r.height; y++) {
-                        int offset = y * source.getWidth() + r.x;
-                        for (int x = 0; x < r.width; x++, p++) {
-                            int pixel = channel.rgb(source, offset + x);
-                            rgb[i][p] = c == first ? pixel : sum(rgb[i][p], pixel);
-                        }
-                    }
+        ImageProcessor[] channels(int position) {
+            ImageProcessor[] all = new ImageProcessor[image.getNChannels()];
+            for (int c = 0; c < all.length; c++) all[c] = stack.getProcessor(position * all.length + c + 1);
+            return all;
+        }
+
+        int[][] shown(ImageProcessor[] channels, Rectangle box) {
+            ImageStack pieces = new ImageStack(box.width, box.height);
+            for (ImageProcessor channel : channels) {
+                channel.setRoi(box);
+                pieces.addSlice(channel.crop());
+            }
+            if (mode == CompositeImage.COMPOSITE) {
+                ImagePlus piece = new ImagePlus("", pieces);
+                piece.setDimensions(channels.length, 1, 1);
+                CompositeImage merged = new CompositeImage(piece, mode);
+                merged.setLuts(luts);
+                boolean[] active = ((CompositeImage)image).getActiveChannels();
+                System.arraycopy(active, 0, merged.getActiveChannels(), 0, active.length);
+                String projection = image.getProp("CompositeProjection");
+                if (projection != null) merged.setProp("CompositeProjection", projection);
+                merged.updateImage();
+                return new int[][] {pixels(merged.getImage())};
+            }
+            int[][] rgb = new int[channels.length][];
+            for (int c = 0; c < rgb.length; c++) {
+                ImageProcessor piece = pieces.getProcessor(c + 1);
+                if (current.getBitDepth() != 24) {
+                    LUT lut = luts == null || luts[c].min == 0 && luts[c].max == 0 ? null : luts[c];
+                    piece.setColorModel(mode == CompositeImage.COLOR ? luts[c] : current.getColorModel());
+                    piece.setMinAndMax(lut == null ? current.getMin() : lut.min, lut == null ? current.getMax() : lut.max);
+                    if (current.getMinThreshold() != ImageProcessor.NO_THRESHOLD)
+                        piece.setThreshold(current.getMinThreshold(), current.getMaxThreshold(), current.getLutUpdateMode());
                 }
+                rgb[c] = pixels(piece.createImage());
             }
+            return rgb;
         }
 
-        private static int sum(int a, int b) {
-            return Math.min(0xff0000, (a & 0xff0000) + (b & 0xff0000))
-                    | Math.min(0xff00, (a & 0xff00) + (b & 0xff00))
-                    | Math.min(255, (a & 255) + (b & 255));
+        private static int[] pixels(java.awt.Image shown) {
+            return (int[])new ColorProcessor(shown).getPixels();
         }
     }
 
-    private static final class Channel {
-        final int index, depth;
-        final int[] palette = new int[256];
-        final double min, scale;
-
-        Channel(int index, ImageProcessor current, LUT lut, boolean gray) {
-            this.index = index;
-            depth = current.getBitDepth();
-            boolean range = lut != null && (lut.min != 0 || lut.max != 0);
-            double lo = range ? lut.min : current.getMin();
-            double hi = range ? lut.max : current.getMax();
-            min = depth == 16 ? Math.round(lo) : lo;
-            // ShortProcessor uses an inclusive integer range. FloatProcessor uses the distance.
-            scale = depth == 16 ? 256.0 / (Math.round(hi) - min + 1) : 255.0 / (hi - lo);
-            if (depth == 24) return;
-            ColorModel model = current.getCurrentColorModel();
-            if (lut != null) {
-                model = gray ? current.getDefaultColorModel() : lut;
-                if (depth == 8) {
-                    ByteProcessor mapping = new ByteProcessor(1, 1);
-                    mapping.setColorModel(model);
-                    mapping.setMinAndMax(lo, hi);
-                    model = mapping.getCurrentColorModel();
-                }
-            }
-            for (int i = 0; i < palette.length; i++)
-                palette[i] = model.getRGB(i);
-        }
-
-        int rgb(ImageProcessor source, int index) {
-            if (depth == 24) return source.get(index);
-            if (depth == 8) return palette[source.get(index)];
-            int value = (int)(Math.max(0, source.getf(index) - min) * scale + 0.5);
-            return palette[Math.max(0, Math.min(255, value))];
-        }
-    }
-
-    private static final class Box {
-        final Rectangle bounds;
-        final boolean fits;
-        final Score score = new Score();
-
-        Box(int x, int y, int w, int h, int imageWidth, int imageHeight) {
-            bounds = new Rectangle(x, y, w, h);
-            fits = x >= 0 && y >= 0 && x <= imageWidth - w && y <= imageHeight - h;
-        }
-
-        void measure(Rectangle crop, int[] rgb, double[] luminance) {
-            if (!fits) return;
-            double sum = 0, squares = 0;
-            int n = 0;
-            for (int y = 0; y < bounds.height; y++) {
-                int offset = (bounds.y - crop.y + y) * crop.width + bounds.x - crop.x;
-                for (int x = 0; x < bounds.width; x++) {
-                    int pixel = rgb[offset + x];
-                    double light = 0.2126 * LINEAR[(pixel >> 16) & 255]
-                            + 0.7152 * LINEAR[(pixel >> 8) & 255] + 0.0722 * LINEAR[pixel & 255];
-                    luminance[n++] = light;
-                    double star = light > 216.0 / 24389 ? 116 * Math.cbrt(light) - 16 : (24389.0 / 27) * light;
-                    sum += star;
-                    squares += star * star;
-                }
-            }
-            Arrays.sort(luminance, 0, n);
-            // At most floor(n/20) pixels may fall short, including when n is a multiple of 20.
-            int tail = n / 20;
-            double white = 1.05 / (0.05 + luminance[n - 1 - tail]);
-            double black = (0.05 + luminance[tail]) / 0.05;
-            double mean = sum / n;
-            double deviation = Math.sqrt(Math.max(0, squares / n - mean * mean));
-            score.include(white, black, deviation);
-        }
-    }
-
+    /** The worst of everything that was looked at in one corner. */
     private static final class Score {
-        double white = 21, black = 21, deviation;
+        double white = 21, black = 21, spread;
 
-        void include(double w, double b, double d) {
-            white = Math.min(white, w);
-            black = Math.min(black, b);
-            deviation = Math.max(deviation, d);
-        }
-
-        double bestContrast() {
+        double best() {
             return Math.max(white, black);
         }
-    }
 
-    private static Score[] combine(Layout[] layouts, boolean boxed) {
-        Score[] scores = new Score[4];
-        for (int i = 0; i < 4; i++) {
-            Score group = new Score();
-            for (Layout layout : layouts) {
-                Box box = (boxed ? layout.padded : layout.plain)[i];
-                if (!box.fits) {
-                    group = null;
-                    break;
-                }
-                group.include(box.score.white, box.score.black, box.score.deviation);
+        void include(Score other) {
+            white = Math.min(white, other.white);
+            black = Math.min(black, other.black);
+            spread = Math.max(spread, other.spread);
+        }
+
+        void add(int[] rgb) {
+            double[] light = new double[rgb.length];
+            double sum = 0, squares = 0;
+            for (int i = 0; i < rgb.length; i++) {
+                light[i] = 0.2126 * LINEAR[rgb[i] >> 16 & 255] + 0.7152 * LINEAR[rgb[i] >> 8 & 255] + 0.0722 * LINEAR[rgb[i] & 255];
+                double star = light[i] > 216.0 / 24389 ? 116 * Math.cbrt(light[i]) - 16 : 24389.0 / 27 * light[i];
+                sum += star;
+                squares += star * star;
             }
-            scores[i] = group;
+            Arrays.sort(light);
+            int tail = light.length / 20;
+            double mean = sum / light.length;
+            white = Math.min(white, 1.05 / (0.05 + light[light.length - 1 - tail]));
+            black = Math.min(black, (0.05 + light[tail]) / 0.05);
+            spread = Math.max(spread, Math.sqrt(Math.max(0, squares / light.length - mean * mean)));
         }
-        return scores;
-    }
-
-    private static int select(Score[] scores) {
-        double minDeviation = Double.POSITIVE_INFINITY;
-        int strongest = -1;
-        for (int i = 0; i < scores.length; i++) {
-            Score score = scores[i];
-            if (score == null) continue;
-            if (score.bestContrast() >= 4.5)
-                minDeviation = Math.min(minDeviation, score.deviation);
-            if (strongest < 0 || score.bestContrast() > scores[strongest].bestContrast())
-                strongest = i;
-        }
-        if (strongest < 0)
-            throw new IllegalArgumentException("The background box does not fit. Reduce the width or font size.");
-        // Compare to the global minimum so a chain of near ties cannot change the result.
-        for (int i = 0; i < scores.length; i++) {
-            Score s = scores[i];
-            if (s != null && s.bestContrast() >= 4.5 && s.deviation < minDeviation + 2)
-                return i;
-        }
-        return strongest;
     }
 }

@@ -15,7 +15,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         java: [8, 21]
-        ij: [1.54f, 1.54p]
+        ij: [1.53t, 1.54p]
         include:
           - { os: macos-latest, java: 21, ij: 1.54p }
           - { os: windows-latest, java: 21, ij: 1.54p }
@@ -29,7 +29,7 @@ jobs:
       IJ_JAR: ij.jar
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: ${{ matrix.os == 'macos-latest' && 'zulu' || 'temurin' }}
           java-version: ${{ matrix.java }}
@@ -68,7 +68,8 @@ jobs:
       - name: Run it
         run: |
           mkdir out
-          xvfb-run -a ./Fiji/fiji-linux-x64 --run .github/scripts/real.ijm "out='$PWD/out/'" 2>&1 | tee out/log.txt
+          # With a window Fiji asks about updates at its first start and waits.
+          timeout 400 ./Fiji/fiji-linux-x64 --headless --run .github/scripts/real.ijm "out='$PWD/out/'" 2>&1 | tee out/log.txt
           grep -c '^OK ' out/log.txt
           ! grep -q '^FAILED' out/log.txt
       - uses: actions/upload-artifact@v7
