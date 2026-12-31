@@ -51,6 +51,7 @@ It looks at the pixels under the bar and its label in each corner, on every slic
 A corner passes if 95% of those pixels have a contrast of at least 4.5 to 1 with white or with black.
 Of the corners that pass, it takes one where the lightness varies least.
 Corners less than two L* units apart count as equal, and then the order is lower right, lower left, upper right, upper left.
+A corner where the overlay already holds something, such as a label or an arrow, comes last.
 If no corner passes, it takes the corner and colour with the best contrast.
 
 ## Limits

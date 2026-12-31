@@ -3,6 +3,7 @@ package ai.imagera.imagej;
 import ij.CompositeImage;
 import ij.ImagePlus;
 import ij.ImageStack;
+import ij.gui.Overlay;
 import ij.gui.TextRoi;
 import ij.measure.Calibration;
 import ij.process.ColorProcessor;
@@ -21,6 +22,10 @@ public final class CalmCorner {
     private static final double READABLE = 4.5;
     static final double WEAK = 3;
     private static final double SAME = 2;
+    // More than any corner's spread, so that a corner with a label or an arrow in it comes last.
+    private static final double TAKEN = 1000;
+    // ImageJ's own Scale Bar command uses this name too, so each of the two replaces the other's bar.
+    static final String NAME = "|SB|";
     private static final double[] LINEAR = new double[256];
 
     static {
@@ -196,6 +201,11 @@ public final class CalmCorner {
                 for (int i = 0; i < 4; i++)
                     for (int[] rgb : view.shown(channels, boxes[i])) scores[i].add(rgb);
             }
+            Overlay overlay = image.getOverlay();
+            for (int n = 0; overlay != null && n < overlay.size(); n++)
+                for (int i = 0; i < 4; i++)
+                    if (!NAME.equals(overlay.get(n).getName()) && overlay.get(n).getBounds().intersects(boxes[i]))
+                        scores[i].spread += TAKEN;
         }
     }
 

@@ -278,6 +278,13 @@ public class CalmScaleBarTest {
             other.getCalibration().setUnit(name);
             check(CalmCorner.pick(image(solid(0)), other).label.equals("50 \u00b5m"), name);
         }
+        ImagePlus labelled = image(solid(0));
+        labelled.setOverlay(new Overlay(new Roi(N - 40, N - 12, 6, 6)));
+        // An arrow in the overlay takes the first corner.
+        expect(CalmCorner.pick(labelled), "Lower Left", "White", 21);
+        labelled.getOverlay().add(new Roi(0, 0, N, N));
+        // With a frame around the whole picture the order stays.
+        expect(CalmCorner.pick(labelled), "Lower Left", "White", 21);
         FloatProcessor holes = new FloatProcessor(N, N);
         Arrays.fill((float[])holes.getPixels(), Float.NaN);
         holes.setMinAndMax(0, 1);

@@ -17,8 +17,6 @@ import java.util.List;
 
 public final class Calm_Scale_Bar implements PlugIn {
     private static final String TITLE = "Calm Scale Bar";
-    // ImageJ's own Scale Bar command uses this name too, so each of the two replaces the other's bar.
-    private static final String NAME = "|SB|";
 
     @Override
     public void run(String arg) {
@@ -86,17 +84,17 @@ public final class Calm_Scale_Bar implements PlugIn {
         Color ink = choice.color.equals("White") ? Color.WHITE : Color.BLACK;
         Overlay overlay = bar.image.getOverlay();
         if (overlay == null) overlay = new Overlay();
-        overlay.remove(NAME);
+        overlay.remove(CalmCorner.NAME);
         if (boxed) {
             Rectangle area = bar.line.union(bar.text);
             area.grow(bar.font.getSize() / 3, bar.font.getSize() / 3);
-            overlay.add(filled(area, ink == Color.WHITE ? Color.BLACK : Color.WHITE), NAME);
+            overlay.add(filled(area, ink == Color.WHITE ? Color.BLACK : Color.WHITE), CalmCorner.NAME);
         }
-        overlay.add(filled(bar.line, ink), NAME);
+        overlay.add(filled(bar.line, ink), CalmCorner.NAME);
         TextRoi text = new TextRoi(bar.text.x, bar.text.y, choice.label, bar.font);
         text.setAntialiased(true);
         text.setStrokeColor(ink);
-        overlay.add(text, NAME);
+        overlay.add(text, CalmCorner.NAME);
         bar.image.setOverlay(overlay);
     }
 

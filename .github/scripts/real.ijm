@@ -11,9 +11,7 @@ for (i = 0; i < names.length; i++) {
 	run("Calm Scale Bar...", "width=0 font=0");
 	if (Overlay.size > 0 && getValue("Mean raw") == before) print("OK " + names[i] + " overlay " + Overlay.size);
 	else print("FAILED " + names[i] + " overlay " + Overlay.size);
-	run("Flatten");
+	if (nSlices > 1 && !is("composite")) setSlice(nSlices / 2);
 	saveAs("png", out + replace(names[i], ".", "-") + ".png");
 	close("*");
 }
-log = getInfo("log");
-print(log);
