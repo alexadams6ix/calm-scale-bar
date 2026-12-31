@@ -6,7 +6,7 @@ Your pixels stay as they are.
 
 | ImageJ's default corner | The corner Calm Scale Bar picked |
 |---|---|
-| ![Nuclei with a scale bar in the lower right corner, on top of bright nuclei](docs/nuclei-lower-right.jpg) | ![The same nuclei with the scale bar in the empty upper right corner](docs/nuclei-calm.jpg) |
+| ![Nuclei with a scale bar in the lower right corner, on top of bright nuclei](docs/nuclei-lower-right.jpg) | ![The same nuclei with the scale bar in the upper right corner, where it is easy to read](docs/nuclei-calm.jpg) |
 
 Image: nuclei of U2OS cells, [BBBC039v1](https://bbbc.broadinstitute.org/BBBC039), Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012), CC0.
 
