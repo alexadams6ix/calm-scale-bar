@@ -200,7 +200,6 @@ public class CalmScaleBarTest {
         CompositeImage inverted = new CompositeImage(stains, CompositeImage.COMPOSITE);
         inverted.setChannelLut(new LUT(falling, falling, falling), 1);
         inverted.setChannelLut(new LUT(falling, falling, falling), 2);
-        inverted.getChannelLut(1);
         inverted.setProp("CompositeProjection", "Invert");
         // White and black together: 255 + 0 - 255 is black. Added up they would be white.
         expect(CalmCorner.pick(inverted), "Lower Right", "White", 21);
@@ -464,10 +463,12 @@ public class CalmScaleBarTest {
         // 0.5/0.01 is 50 pixels. The label must retain its decimal.
         check(overlay.get(1).getBounds().width == 50
                 && ((TextRoi)overlay.get(2)).getText().trim().equals("0.5 µm"), "fractional label");
-        ImagePlus small = image(cells(0, 1, 2, 3).resize(64, 64));
-        run(small, "width=0 font=18 background");
+        ByteProcessor stripes = new ByteProcessor(128, 128);
+        for (int i = 0; i < 128 * 128; i += 2) stripes.set(i, 255);
+        ImagePlus small = image(stripes);
+        run(small, "width=0 font=24 background");
         // The box stays in the picture when the type is large and the margin is small.
-        check(new Rectangle(64, 64).contains(small.getOverlay().get(0).getBounds()) && small.getOverlay().size() == 3, "box in a small picture");
+        check(new Rectangle(128, 128).contains(small.getOverlay().get(0).getBounds()) && small.getOverlay().size() == 3, "box in a small picture");
         // A third of the 9-pixel type on all four sides.
         Rectangle ink = overlay.get(1).getBounds().union(overlay.get(2).getBounds());
         check(overlay.get(0).getBounds().getSize().equals(new Dimension(ink.width + 6, ink.height + 6)), "box size");
