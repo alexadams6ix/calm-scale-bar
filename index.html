@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calm Scale Bar: an ImageJ and Fiji plugin that picks the corner</title>
+<meta name="description" content="A free ImageJ and Fiji plugin that puts the scale bar into the emptiest corner of a microscope image, in black or white, whichever can be read there.">
+<link rel="canonical" href="https://alexadams6ix.github.io/calm-scale-bar/">
+<style>
+:root { color-scheme: light dark; --ink: #1c1d20; --soft: #5c6068; --ground: #fff; --panel: #f3f4f6; --link: #0a5cc2 }
+@media (prefers-color-scheme: dark) { :root { --ink: #e9eaed; --soft: #a5a9b2; --ground: #131417; --panel: #1e2024; --link: #7db4ff } }
+body { margin: 0 auto; max-width: 760px; padding: 48px 20px 72px; font: 14px/1.6 system-ui, sans-serif; color: var(--ink); background: var(--ground) }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px } h2 { font-size: 17px; margin: 40px 0 8px }
+p, ol { margin: 0 0 12px } ol { padding-left: 20px } a { color: var(--link) }
+code { background: var(--panel); border-radius: 5px; padding: 2px 5px; font-size: 13px; overflow-wrap: anywhere }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 24px 0 8px }
+figure { margin: 0 } img { display: block; width: 100%; height: auto; border-radius: 8px } figcaption, .note { font-size: 12.5px; color: var(--soft); margin-top: 6px }
+</style>
+<h1>Calm Scale Bar</h1>
+<p>An ImageJ and Fiji plugin that puts the scale bar into the emptiest corner of an image, in black or white, whichever can be read there.</p>
+<div class="pair">
+<figure><img src="nuclei-lower-right.jpg" width="696" height="520" alt="Cell nuclei with a white scale bar in the lower right corner. Bright nuclei behind the label 50 µm make it hard to read."><figcaption>Lower right, where ImageJ puts a scale bar by default</figcaption></figure>
+<figure><img src="nuclei-calm.jpg" width="696" height="520" alt="The same nuclei with the scale bar in the upper right corner, where it is easy to read."><figcaption>The corner Calm Scale Bar picked</figcaption></figure>
+</div>
+<p class="note">Nuclei of U2OS cells, from image set <a href="https://bbbc.broadinstitute.org/BBBC039">BBBC039v1</a>, Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012), CC0.</p>
+<h2>Install it in Fiji</h2>
+<ol>
+<li>Open <b>Help &gt; Update...</b> and click <b>Manage update sites</b>.</li>
+<li>Click <b>Add unlisted site</b>, name it <code>CalmScaleBar</code> and enter the URL <code>https://alexadams6ix.github.io/calm-scale-bar/</code>.</li>
+<li>Click <b>Apply and Close</b>, then <b>Apply changes</b>, and restart Fiji.</li>
+</ol>
+<p>In ImageJ 1.53t or later, put <a href="https://github.com/alexadams6ix/calm-scale-bar/releases/latest">Calm_Scale_Bar.jar</a> into the <code>plugins</code> folder and restart.</p>
+<h2>Use it</h2>
+<p>Open an image that has a scale and choose <b>Analyze &gt; Tools &gt; Calm Scale Bar...</b>. The bar is an overlay, so your pixels stay as they are. In a macro:</p>
+<p><code>run("Calm Scale Bar...", "width=0 font=0");</code></p>
+<p>It looks at every slice of a stack, up to 400 of them, and it can find one corner that works for all the images you have open.
+How it chooses, and what it can't know, is in the <a href="https://github.com/alexadams6ix/calm-scale-bar#how-it-chooses">README</a>.</p>
+<h2>Who makes it</h2>
+<p>The <a href="https://imagera.ai/">imagera.ai Team</a>. It's free, under the MIT licence. Questions and faults: <a href="https://github.com/alexadams6ix/calm-scale-bar/issues">GitHub issues</a>.</p>
