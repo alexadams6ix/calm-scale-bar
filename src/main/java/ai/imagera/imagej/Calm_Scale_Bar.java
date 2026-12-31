@@ -23,6 +23,7 @@ public final class Calm_Scale_Bar implements PlugIn {
         if (IJ.versionLessThan("1.53t")) return;
         ImagePlus current = WindowManager.getCurrentImage();
         if (current == null) {
+            Recorder.disableCommandRecording();
             IJ.noImage();
             return;
         }
@@ -40,7 +41,10 @@ public final class Calm_Scale_Bar implements PlugIn {
         dialog.addCheckbox("All open images, same corner", false);
         dialog.addCheckbox("Background box if no corner is calm", false);
         dialog.showDialog();
-        if (dialog.wasCanceled()) return;
+        if (dialog.wasCanceled()) {
+            Recorder.disableCommandRecording();
+            return;
+        }
         double width = dialog.getNextNumber();
         double font = dialog.getNextNumber();
         boolean all = dialog.getNextBoolean();
@@ -87,7 +91,10 @@ public final class Calm_Scale_Bar implements PlugIn {
         overlay.remove(CalmCorner.NAME);
         if (boxed) {
             Rectangle area = bar.line.union(bar.text);
-            area.grow(bar.font.getSize() / 3, bar.font.getSize() / 3);
+            int room = Math.min(Math.min(area.x, area.y), Math.min(bar.image.getWidth() - area.x - area.width,
+                    bar.image.getHeight() - area.y - area.height));
+            int edge = Math.min(room, bar.font.getSize() / 3);
+            area.grow(edge, edge);
             overlay.add(filled(area, ink == Color.WHITE ? Color.BLACK : Color.WHITE), CalmCorner.NAME);
         }
         overlay.add(filled(bar.line, ink), CalmCorner.NAME);

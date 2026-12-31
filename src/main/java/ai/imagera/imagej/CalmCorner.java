@@ -12,8 +12,13 @@ import ij.process.LUT;
 
 import java.awt.Font;
 import java.awt.Rectangle;
+import java.awt.image.ColorModel;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
 /** Finds the emptiest corner for a scale bar and the ink that can be read there. Changes nothing in the images. */
 public final class CalmCorner {
@@ -22,8 +27,6 @@ public final class CalmCorner {
     private static final double READABLE = 4.5;
     static final double WEAK = 3;
     private static final double SAME = 2;
-    // More than any corner's spread, so that a corner with a label or an arrow in it comes last.
-    private static final double TAKEN = 1000;
     // ImageJ's own Scale Bar command uses this name too, so each of the two replaces the other's bar.
     static final String NAME = "|SB|";
     private static final double[] LINEAR = new double[256];
@@ -153,14 +156,18 @@ public final class CalmCorner {
     }
 
     private static int select(Score[] scores) {
+        // A corner that already has a label or an arrow in it comes last.
+        int free = Integer.MAX_VALUE;
+        for (Score score : scores) free = Math.min(free, score.taken);
         double calmest = Double.POSITIVE_INFINITY;
-        int strongest = 0;
+        int strongest = -1;
         for (int i = 0; i < 4; i++) {
+            if (scores[i].taken > free) continue;
             if (scores[i].best() >= READABLE) calmest = Math.min(calmest, scores[i].spread);
-            if (scores[i].best() > scores[strongest].best()) strongest = i;
+            if (strongest < 0 || scores[i].best() > scores[strongest].best()) strongest = i;
         }
         for (int i = 0; i < 4; i++)
-            if (scores[i].best() >= READABLE && scores[i].spread < calmest + SAME) return i;
+            if (scores[i].taken == free && scores[i].best() >= READABLE && scores[i].spread < calmest + SAME) return i;
         return strongest;
     }
 
@@ -183,7 +190,7 @@ public final class CalmCorner {
             length = (int)Math.min(Integer.MAX_VALUE, Math.round(width / image.getCalibration().pixelWidth));
             positions = image.getStackSize() / image.getNChannels();
 
-            int margin = (w + h) / 100;
+            int margin = Math.min(w, h) / 50;
             int bw = Math.max(length, text.width), bh = thickness + text.height;
             if (length < 1 || bw > w - 2 * margin || bh > h - 2 * margin)
                 throw new IllegalArgumentException(image.getTitle() + ": a bar of " + label
@@ -205,75 +212,103 @@ public final class CalmCorner {
             for (int n = 0; overlay != null && n < overlay.size(); n++)
                 for (int i = 0; i < 4; i++)
                     if (!NAME.equals(overlay.get(n).getName()) && overlay.get(n).getBounds().intersects(boxes[i]))
-                        scores[i].spread += TAKEN;
+                        scores[i].taken++;
         }
     }
 
-    /** Small pieces of an image, drawn by ImageJ itself, so that they look as they do on the screen. */
+    /** Small pieces of an image, drawn by ImageJ's own code, so that they look as they do on the screen. */
     private static final class View {
         final ImagePlus image;
         final ImageProcessor current;
         final ImageStack stack;
-        final LUT[] luts;
-        final int mode;
+        final boolean merged;
+        final boolean[] active;
+        final String projection;
+        final ColorModel[] models;
+        final double[] min, max;
 
         View(ImagePlus image) {
             this.image = image;
             current = image.getProcessor();
             stack = image.getStack();
-            // With a single channel ImageJ ignores the channel's own colours.
-            CompositeImage composite = image instanceof CompositeImage && image.getNChannels() > 1 ? (CompositeImage)image : null;
-            luts = composite == null ? null : composite.getLuts();
-            mode = composite == null ? 0 : composite.getMode();
+            int count = image.getNChannels();
+            CompositeImage composite = image instanceof CompositeImage && current.getBitDepth() != 24 ? (CompositeImage)image : null;
+            // In Composite mode ImageJ shows a single channel without the channel's own colours.
+            if (composite != null && count == 1 && composite.getMode() == CompositeImage.COMPOSITE) composite = null;
+            merged = composite != null && composite.getMode() == CompositeImage.COMPOSITE;
+            active = merged ? composite.getActiveChannels() : null;
+            String property = image.getProp("CompositeProjection");
+            projection = property == null ? "" : property.toLowerCase(Locale.ROOT);
+            models = new ColorModel[count];
+            min = new double[count];
+            max = new double[count];
+            LUT[] luts = composite == null ? null : composite.getLuts();
+            for (int c = 0; c < count; c++) {
+                boolean own = luts != null && composite.getMode() != CompositeImage.GRAYSCALE;
+                models[c] = own ? luts[c] : current.getColorModel();
+                min[c] = luts == null ? current.getMin() : luts[c].min;
+                max[c] = luts == null ? current.getMax() : luts[c].max;
+                if (luts != null && min[c] == 0 && max[c] == 0) {
+                    // No range was set, so ImageJ takes the darkest and the brightest pixel of the first slice.
+                    ImageProcessor first = stack.getProcessor(c + 1);
+                    min[c] = first.getMin();
+                    max[c] = first.getMax();
+                }
+            }
         }
 
         ImageProcessor[] channels(int position) {
-            ImageProcessor[] all = new ImageProcessor[image.getNChannels()];
+            ImageProcessor[] all = new ImageProcessor[models.length];
             for (int c = 0; c < all.length; c++) all[c] = stack.getProcessor(position * all.length + c + 1);
             return all;
         }
 
-        int[][] shown(ImageProcessor[] channels, Rectangle box) {
-            ImageStack pieces = new ImageStack(box.width, box.height);
-            for (ImageProcessor channel : channels) {
-                channel.setRoi(box);
-                pieces.addSlice(channel.crop());
-            }
-            if (mode == CompositeImage.COMPOSITE) {
-                ImagePlus piece = new ImagePlus("", pieces);
-                piece.setDimensions(channels.length, 1, 1);
-                CompositeImage merged = new CompositeImage(piece, mode);
-                merged.setLuts(luts);
-                boolean[] active = ((CompositeImage)image).getActiveChannels();
-                System.arraycopy(active, 0, merged.getActiveChannels(), 0, active.length);
-                String projection = image.getProp("CompositeProjection");
-                if (projection != null) merged.setProp("CompositeProjection", projection);
-                merged.updateImage();
-                return new int[][] {pixels(merged.getImage())};
-            }
-            int[][] rgb = new int[channels.length][];
-            for (int c = 0; c < rgb.length; c++) {
-                ImageProcessor piece = pieces.getProcessor(c + 1);
+        /** One picture for each channel, or a single one if the channels are shown on top of each other. */
+        List<int[]> shown(ImageProcessor[] channels, Rectangle box) {
+            List<int[]> all = new ArrayList<>();
+            for (int c = 0; c < channels.length; c++) {
+                if (merged && !active[c]) continue;
+                channels[c].setRoi(box);
+                ImageProcessor piece = channels[c].crop();
                 if (current.getBitDepth() != 24) {
-                    LUT lut = luts == null || luts[c].min == 0 && luts[c].max == 0 ? null : luts[c];
-                    piece.setColorModel(mode == CompositeImage.COLOR ? luts[c] : current.getColorModel());
-                    piece.setMinAndMax(lut == null ? current.getMin() : lut.min, lut == null ? current.getMax() : lut.max);
-                    if (current.getMinThreshold() != ImageProcessor.NO_THRESHOLD)
+                    piece.setColorModel(models[c]);
+                    // A range of 0 to 0 would make ImageJ look for a new one in this small piece.
+                    piece.setMinAndMax(min[c], min[c] == 0 && max[c] == 0 ? Double.MIN_VALUE : max[c]);
+                    // Only the channel in front can have a threshold.
+                    if (!merged && current.getMinThreshold() != ImageProcessor.NO_THRESHOLD
+                            && (!(image instanceof CompositeImage) || c == image.getChannel() - 1))
                         piece.setThreshold(current.getMinThreshold(), current.getMaxThreshold(), current.getLutUpdateMode());
                 }
-                rgb[c] = pixels(piece.createImage());
+                all.add((int[])new ColorProcessor(piece.createImage()).getPixels());
             }
-            return rgb;
+            return merged ? Collections.singletonList(merge(all, box.width * box.height)) : all;
         }
 
-        private static int[] pixels(java.awt.Image shown) {
-            return (int[])new ColorProcessor(shown).getPixels();
+        /** The four ways in which ImageJ puts channels together. */
+        private int[] merge(List<int[]> all, int size) {
+            int[] result = new int[size];
+            for (int i = 0; i < size; i++) {
+                for (int shift = 0; shift <= 16; shift += 8) {
+                    int sum = 0, low = 255, high = 0;
+                    for (int[] rgb : all) {
+                        int value = rgb[i] >> shift & 255;
+                        sum += value;
+                        low = Math.min(low, value);
+                        high = Math.max(high, value);
+                    }
+                    int value = projection.contains("max") ? high : projection.contains("min") ? low
+                            : projection.contains("invert") ? Math.max(0, sum - 255 * (all.size() - 1)) : Math.min(255, sum);
+                    result[i] |= value << shift;
+                }
+            }
+            return result;
         }
     }
 
     /** The worst of everything that was looked at in one corner. */
     private static final class Score {
         double white = 21, black = 21, spread;
+        int taken;
 
         double best() {
             return Math.max(white, black);
@@ -283,6 +318,7 @@ public final class CalmCorner {
             white = Math.min(white, other.white);
             black = Math.min(black, other.black);
             spread = Math.max(spread, other.spread);
+            taken += other.taken;
         }
 
         void add(int[] rgb) {

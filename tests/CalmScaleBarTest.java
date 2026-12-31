@@ -188,6 +188,41 @@ public class CalmScaleBarTest {
         both.setProp("CompositeProjection", "Max");
         expect(CalmCorner.pick(both), "Lower Right", "Black", (gray(128) + 0.05) / 0.05);
 
+        both.setProp("CompositeProjection", "Min");
+        Arrays.fill(both.getActiveChannels(), false);
+        // With every channel switched off the smallest value leaves white.
+        expect(CalmCorner.pick(both), "Lower Right", "Black", 21);
+
+        byte[] falling = new byte[256];
+        for (int i = 0; i < 256; i++) falling[i] = (byte)(255 - i);
+        ImagePlus stains = stackOf(solid(0), solid(255));
+        stains.setDimensions(2, 1, 1);
+        CompositeImage inverted = new CompositeImage(stains, CompositeImage.COMPOSITE);
+        inverted.setChannelLut(new LUT(falling, falling, falling), 1);
+        inverted.setChannelLut(new LUT(falling, falling, falling), 2);
+        inverted.getChannelLut(1);
+        inverted.setProp("CompositeProjection", "Invert");
+        // White and black together: 255 + 0 - 255 is black. Added up they would be white.
+        expect(CalmCorner.pick(inverted), "Lower Right", "White", 21);
+
+        ImagePlus dark = stackOf(solid(0).convertToShort(false), solid(100).convertToShort(false));
+        dark.getProcessor().resetMinAndMax();
+        // The first slice is black and sets the range to 0 to 0, so the second one is shown white.
+        expect(CalmCorner.pick(dark), "Lower Right", "White", 1);
+
+        CompositeImage nuclei = new CompositeImage(image(solid(255)), CompositeImage.COLOR);
+        nuclei.setChannelLut(LUT.createLutFromColor(Color.BLUE), 1);
+        // In Color mode a single channel keeps its colour.
+        expect(CalmCorner.pick(nuclei), "Lower Right", "White", 1.05 / 0.1222);
+
+        ImagePlus deep = stackOf(solid(0).convertToShort(false), solid(200).convertToShort(false));
+        deep.setDimensions(2, 1, 1);
+        CompositeImage twoRanges = new CompositeImage(deep, CompositeImage.GRAYSCALE);
+        twoRanges.setDisplayRange(0, 255);
+        twoRanges.getProcessor().setThreshold(1000, 4095, ImageProcessor.BLACK_AND_WHITE_LUT);
+        // The threshold of the first channel would show the second one black.
+        check(CalmCorner.pick(twoRanges).contrast < 3, "a threshold belongs to one channel");
+
         CompositeImage single = new CompositeImage(image(solid(128)), CompositeImage.COMPOSITE);
         // ImageJ shows a single channel in gray, not in the red of a first channel.
         expect(CalmCorner.pick(single), "Lower Right", "Black", (gray(128) + 0.05) / 0.05);
@@ -238,7 +273,7 @@ public class CalmScaleBarTest {
     private static void percentile() {
         ByteProcessor ip = solid(0);
         CalmCorner.Bar bar = CalmCorner.pick(image(ip)).bars[0];
-        // The margin is (256 + 256) / 100 and the 50-pixel bar is wider than its label.
+        // The margin is 256 / 50 and the 50-pixel bar is wider than its label.
         Rectangle lr = new Rectangle(N - 5 - 50, bar.line.y, 50, bar.line.height + bar.text.height);
         check(bar.line.x == lr.x && bar.line.width == 50 && lr.y + lr.height == N - 5
                 && bar.text.y == bar.line.y + bar.line.height, "geometry " + bar.line + " " + bar.text);
@@ -285,6 +320,12 @@ public class CalmScaleBarTest {
         labelled.getOverlay().add(new Roi(0, 0, N, N));
         // With a frame around the whole picture the order stays.
         expect(CalmCorner.pick(labelled), "Lower Left", "White", 21);
+        ImagePlus busy = image(cells(0, 1, 2, 3));
+        busy.setOverlay(new Overlay(new Roi(N - 40, N - 12, 6, 6)));
+        // No corner passes, and still the label is not covered.
+        check(CalmCorner.pick(busy).corner.equals("Lower Left"), "a label in a busy picture");
+        ImagePlus strip = image(new ByteProcessor(4000, 100));
+        check(inside(strip, CalmCorner.pick(strip).bars[0]), "a long strip");
         FloatProcessor holes = new FloatProcessor(N, N);
         Arrays.fill((float[])holes.getPixels(), Float.NaN);
         holes.setMinAndMax(0, 1);
@@ -423,6 +464,10 @@ public class CalmScaleBarTest {
         // 0.5/0.01 is 50 pixels. The label must retain its decimal.
         check(overlay.get(1).getBounds().width == 50
                 && ((TextRoi)overlay.get(2)).getText().trim().equals("0.5 µm"), "fractional label");
+        ImagePlus small = image(cells(0, 1, 2, 3).resize(64, 64));
+        run(small, "width=0 font=18 background");
+        // The box stays in the picture when the type is large and the margin is small.
+        check(new Rectangle(64, 64).contains(small.getOverlay().get(0).getBounds()) && small.getOverlay().size() == 3, "box in a small picture");
         // A third of the 9-pixel type on all four sides.
         Rectangle ink = overlay.get(1).getBounds().union(overlay.get(2).getBounds());
         check(overlay.get(0).getBounds().getSize().equals(new Dimension(ink.width + 6, ink.height + 6)), "box size");

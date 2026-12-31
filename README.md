@@ -14,9 +14,9 @@ Image: nuclei of U2OS cells, [BBBC039v1](https://bbbc.broadinstitute.org/BBBC039
 
 You need Fiji, or ImageJ 1.53t or later with Java 8 or later.
 
-- In Fiji, open **Help > Update... > Manage update sites**.
-  Add a site named `CalmScaleBar` with the URL `https://alexadams6ix.github.io/calm-scale-bar/`.
-  Enable the site, apply changes and restart Fiji.
+- In Fiji, open **Help > Update...** and click **Manage update sites**, then **Add unlisted site**.
+  Name it `CalmScaleBar` and enter the URL `https://alexadams6ix.github.io/calm-scale-bar/`.
+  Click **Apply and Close**, then **Apply changes**, and restart Fiji.
 - Or put `Calm_Scale_Bar.jar` in the `plugins` folder and restart ImageJ.
 
 To build the jar, set `IJ_JAR` to the path of `ij.jar` and run `./build.sh` with a JDK.
